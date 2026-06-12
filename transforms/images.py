@@ -2,9 +2,11 @@ import base64
 import glob
 import io
 import logging
+import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -46,37 +48,50 @@ def decode_image(image_data: str) -> Image.Image:
     return Image.open(io.BytesIO(image_bytes)).convert("RGB")
 
 
-def find_image_path(experiment: int, zone: int, image_name: str) -> Optional[Path]:
-    """Find the image file corresponding to a dataset row.
+def _parse_image_timestamp(filename: str) -> Optional[datetime]:
+    """Parse a UTC datetime from an image filename like 2025-08-20T153000+0000_left.jpg."""
+    m = re.match(r"(\d{4}-\d{2}-\d{2}T\d{6})([+-]\d{4})?", filename)
+    if not m:
+        return None
+    dt = datetime.strptime(m.group(1), "%Y-%m-%dT%H%M%S")
+    if m.group(2):
+        sign = 1 if m.group(2)[0] == "+" else -1
+        h, mn = int(m.group(2)[1:3]), int(m.group(2)[3:5])
+        dt = dt.replace(tzinfo=timezone(timedelta(hours=sign * h, minutes=sign * mn)))
+    return dt
 
-    Args:
-        experiment: Experiment ID (e.g., 11, 12, 13)
-        zone: Zone ID (e.g., 1, 2, 3)
-        image_name: Image name from the dataset (e.g., "2025-08-20T153000+0000_left.jpg")
 
-    Returns:
-        Path to the image file, or None if not found
+def scan_zone_images(data_path: Path, zone: int) -> list[dict]:
+    """Return time-sorted image records for a zone by scanning the filesystem.
+
+    Expects images at: data_path/images/*/*/*/*/alliance-zone{zone:02}/images/*.jpg
+    Deduplicates by timestamp so each time step contributes one image.
     """
-    # Search for the image in the zone directory
-    zone_glob = (
-        f"{ONLINE_DIR}/E{experiment}/P1/*/alliance-zone{zone:02}/images/{image_name}"
+    pattern = str(
+        data_path / "images" / "*" / "*" / "*" / "*" / f"alliance-zone{zone:02}" / "images" / "*.jpg"
     )
-    matches = glob.glob(zone_glob)
-
-    if matches:
-        return Path(matches[0])
-
-    logger.warning(f"Image not found: E{experiment}/zone{zone} at {image_name}")
-    return None
+    seen_times: set = set()
+    results = []
+    for path_str in sorted(glob.glob(pattern)):
+        path = Path(path_str)
+        ts = _parse_image_timestamp(path.name)
+        if ts is None or ts in seen_times:
+            continue
+        seen_times.add(ts)
+        results.append({"time": ts, "image_path": path})
+    return sorted(results, key=lambda x: x["time"])
 
 
 def process_zone_images(
-    zone_df_subset: pl.DataFrame, output_dir: Optional[Path] = None
+    zone_df_subset: pl.DataFrame,
+    data_path: Optional[Path] = None,
+    output_dir: Optional[Path] = None,
 ) -> pl.DataFrame:
     """Process all images for a single zone using sequential tracking.
 
     Args:
-        zone_df_subset: DataFrame containing (experiment, zone, time, image_name) for one zone.
+        zone_df_subset: DataFrame containing (experiment, zone, time) for one zone.
+        data_path: Root data directory; images are discovered by scanning the filesystem.
         output_dir: Optional output directory for processed images and visualizations
 
     Returns:
@@ -90,24 +105,19 @@ def process_zone_images(
     experiment = first_row["experiment"]
     zone = first_row["zone"]
 
-    # Identify images to process
-    images_info = []
-    for row in zone_df_subset.select("time", "image_name").iter_rows(named=True):
-        path = find_image_path(experiment, zone, row["image_name"])
-        if path:
-            images_info.append(
-                {
-                    "experiment": experiment,
-                    "zone": zone,
-                    "time": row["time"],
-                    "image_path": path,
-                }
-            )
-
-    if not images_info:
+    if data_path is None:
+        logger.error("data_path is required to scan for images")
         return pl.DataFrame()
 
-    # Sort images by time for sequential tracking
+    raw_images = scan_zone_images(data_path, zone)
+    images_info = [
+        {"experiment": experiment, "zone": zone, **img} for img in raw_images
+    ]
+
+    if not images_info:
+        logger.warning(f"No images found for E{experiment}/zone{zone} under {data_path}")
+        return pl.DataFrame()
+
     images_info = sorted(images_info, key=lambda x: x["time"])
     num_images = len(images_info)
 
@@ -275,7 +285,9 @@ def process_zone_images(
 
 
 def transform_image_embeddings(
-    df: pl.DataFrame, output_dir: Optional[Path] = None
+    df: pl.DataFrame,
+    data_path: Optional[Path] = None,
+    output_dir: Optional[Path] = None,
 ) -> pl.DataFrame:
     """Transform to add image embeddings to a daily dataset.
 
@@ -307,7 +319,7 @@ def transform_image_embeddings(
     logger.info(f"Processing {len(zone_dfs)} zones...")
 
     for zone_df in tqdm(zone_dfs):
-        processed_zone_df = process_zone_images(zone_df, output_dir)
+        processed_zone_df = process_zone_images(zone_df, data_path=data_path, output_dir=output_dir)
         if not processed_zone_df.is_empty():
             result_dfs.append(processed_zone_df)
 

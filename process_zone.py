@@ -47,7 +47,6 @@ def process_zone(data_path, output_path, exp_id, zone_id, good_days):
             infer_schema_length=10000,
             columns=[
                 "time",
-                "image_name",
                 "action.0",
                 "action.1",
                 "action.2",
@@ -90,7 +89,6 @@ def process_zone(data_path, output_path, exp_id, zone_id, good_days):
     )
 
     df = df.with_columns(
-        pl.col("image_name").fill_null(strategy="forward"),
         pl.col("action.0").fill_null(strategy="forward"),
         pl.col("action.1").fill_null(strategy="forward"),
         pl.col("action.2").fill_null(strategy="forward"),
@@ -112,21 +110,11 @@ def process_zone(data_path, output_path, exp_id, zone_id, good_days):
         .alias("white_coef"),
         pl.col("blue_coef").mean().over("experiment", "zone", "day").alias("blue_coef"),
     )
-    subsampling = "daily"
-    if subsampling == "daily":
-        # daily subsampling
-        df = df.filter(pl.col("time").dt.time() == time(9, 30, tzinfo=local_tzinfo))
-    elif subsampling == "hourly":
-        # hourly subsampling
-        df = df.filter(pl.col("time").dt.minute() == 30)
-    else:
-        raise ValueError(f"Unknown subsampling: {subsampling}")
-
     df = transform_action_traces(df)
 
     # Pass output directory for image embeddings (same directory as parquet output)
     output_dir = Path(output_path).parent
-    df = transform_image_embeddings(df, output_dir=output_dir)
+    df = transform_image_embeddings(df, data_path=Path(data_path), output_dir=output_dir)
 
     df = transform_state(df)
     df = transform_terminal(df, 13)
@@ -146,18 +134,11 @@ def process_zone(data_path, output_path, exp_id, zone_id, good_days):
         .over("experiment", "zone", "plant_id")
         .alias("next_next_time"),
     )
-    duration = pl.duration(days=1) if subsampling == "daily" else pl.duration(hours=1)
     df = df.with_columns(
         (
-            (
-                pl.col("next_next_time").is_null()
-                & ~pl.col("terminal")
-                & (pl.col("wall_time") < 13)
-            )
-            | (
-                (pl.col("next_time") != pl.col("time") + duration)
-                & pl.col("next_time").is_not_null()
-            )
+            pl.col("next_next_time").is_null()
+            & ~pl.col("terminal")
+            & (pl.col("wall_time") < 13)
         ).alias("truncated")
     )
     df = df.drop("next_time", "next_next_time")
