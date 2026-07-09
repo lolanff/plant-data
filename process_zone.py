@@ -318,10 +318,16 @@ def process_zone(
 
 
 def infer_experiment_zone(path_str):
-    # Regex to extract E{exp_id} and zone{zone_id} or alliance-zone{zone_id}
-    # Example path: /data/plant-rl/online/E14/P1/Constant1/alliance-zone01/
+    # Extract experiment ID from a path component matching a single letter
+    # followed by digits (e.g. "E14", "A0") and zone{zone_id} from anywhere
+    # in the path. Example path: /data/plant-rl/online/E14/P1/Constant1/alliance-zone01/
 
-    exp_match = re.search(r"E(\d+)", path_str)
+    exp_match = None
+    for part in Path(path_str).parts:
+        m = re.fullmatch(r"[A-Z](\d+)", part)
+        if m:
+            exp_match = m
+            break
     zone_match = re.search(r"zone(\d+)", path_str)
 
     if exp_match and zone_match:

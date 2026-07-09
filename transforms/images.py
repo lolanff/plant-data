@@ -57,11 +57,13 @@ def find_image_path(experiment: int, zone: int, image_name: str) -> Optional[Pat
     Returns:
         Path to the image file, or None if not found
     """
-    # Search for the image in the zone directory
+    # Search for the image in the zone directory. The experiment directory may
+    # be prefixed by any single letter (e.g. "E14", "A0"), and the P<n> level
+    # is optional, so "?" matches the prefix and "**" the variable-depth path.
     zone_glob = (
-        f"{ONLINE_DIR}/E{experiment}/P1/*/alliance-zone{zone:02}/images/{image_name}"
+        f"{ONLINE_DIR}/?{experiment}/**/alliance-zone{zone:02}/images/{image_name}"
     )
-    matches = glob.glob(zone_glob)
+    matches = glob.glob(zone_glob, recursive=True)
 
     if matches:
         return Path(matches[0])
