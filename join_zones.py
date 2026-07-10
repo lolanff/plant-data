@@ -23,8 +23,8 @@ logging.basicConfig(level=logging.INFO)
 
 
 def _parse_exp_zone(path: Path) -> tuple[int, int] | tuple[None, None]:
-    """Extract (experiment, zone) from a processed parquet filename like E18_Z11.parquet."""
-    m = re.match(r"E(\d+)_Z(\d+)", path.stem)
+    """Extract (experiment, zone) from a processed parquet filename like E18_Z11.parquet or A0_Z6.parquet."""
+    m = re.match(r"[A-Z](\d+)_Z(\d+)", path.stem)
     if m:
         return int(m.group(1)), int(m.group(2))
     return None, None

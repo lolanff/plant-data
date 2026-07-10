@@ -122,8 +122,9 @@ def process_zone(
             & (pl.col("time").dt.time() <= time(21, 0, tzinfo=local_tzinfo))
         )
     else:
+        # Keep the 9:00 anchor so "daily"/"4hourly" subsampling can select it.
         df = df.filter(
-            (pl.col("time").dt.time() >= time(9, 30, tzinfo=local_tzinfo))
+            (pl.col("time").dt.time() >= time(9, 0, tzinfo=local_tzinfo))
             & (pl.col("time").dt.time() < time(20, 30, tzinfo=local_tzinfo))
         )
     # transform action by averaging over the day
@@ -138,25 +139,17 @@ def process_zone(
 
     df = transform_power(df)
     if subsampling == "daily":
-        # daily subsampling
-        df = df.filter(pl.col("time").dt.time() == time(9, 30, tzinfo=local_tzinfo))
+        # daily subsampling, anchored at 9:00 for all experiments
+        df = df.filter(pl.col("time").dt.time() == time(9, 0, tzinfo=local_tzinfo))
     elif subsampling == "hourly":
         # hourly subsampling
         df = df.filter(pl.col("time").dt.minute() == 30)
     elif subsampling == "4hourly":
-        if exp_id == 18:
-            # For E18, daytime is 9:00 to 21:00, but 21:00 is dark.
-            # So sample at 9:00, 13:00, 17:00 (minutes = 00)
-            df = df.filter(
-                (pl.col("time").dt.minute() == 0)
-                & (pl.col("time").dt.hour().is_in([9, 13, 17]))
-            )
-        else:
-            # 4-hourly subsampling (e.g. 9:30, 13:30, 17:30)
-            df = df.filter(
-                (pl.col("time").dt.minute() == 30)
-                & (pl.col("time").dt.hour().is_in([9, 13, 17]))
-            )
+        # 4-hourly subsampling, anchored at 9:00/13:00/17:00 for all experiments
+        df = df.filter(
+            (pl.col("time").dt.minute() == 0)
+            & (pl.col("time").dt.hour().is_in([9, 13, 17]))
+        )
     else:
         raise ValueError(f"Unknown subsampling: {subsampling}")
 
@@ -335,6 +328,14 @@ def infer_experiment_zone(path_str):
     return None, None
 
 
+def infer_experiment_label(path_str):
+    """Return the raw experiment path component (e.g. "E14", "A0"), or None."""
+    for part in Path(path_str).parts:
+        if re.fullmatch(r"[A-Z]\d+", part):
+            return part
+    return None
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Process plant data for a specific zone."
@@ -382,8 +383,9 @@ def main():
         good_days = []
 
     # Construct output path
+    exp_label = infer_experiment_label(data_path) or f"E{exp_id}"
     output_dir = Path(data_path) / "processed" / VERSION
-    output_path = output_dir / f"E{exp_id}_Z{zone_id}{args.output_suffix}.parquet"
+    output_path = output_dir / f"{exp_label}_Z{zone_id}{args.output_suffix}.parquet"
 
     process_zone(
         data_path,

@@ -191,7 +191,7 @@ def process_zone_images(
                 }
                 url = f"{PIPELINE_URL}/pipeline/propagate"
 
-            response = get_session().post(url, json=payload, timeout=120)
+            response = get_session().post(url, json=payload, timeout=300)
             response.raise_for_status()
             result = response.json()
 
