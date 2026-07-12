@@ -40,6 +40,8 @@ def _csv_columns(path: Path) -> list[str]:
     columns = list(CSV_COLUMNS)
     if "power" in available:
         columns.append("power")
+    if "agent_action" in available:
+        columns.append("agent_action")
     return columns
 
 
