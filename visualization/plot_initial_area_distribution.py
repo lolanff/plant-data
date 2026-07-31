@@ -7,19 +7,18 @@ import matplotlib.pyplot as plt
 import polars as pl
 import seaborn as sns
 
-logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
-
-VERSION = "v17"
+from visualization.common import default_parquet, setup_logging
 
 
 def main():
+    setup_logging()
     parser = argparse.ArgumentParser(
         description="Plot initial plant area distribution for a specific experiment and zone."
     )
     parser.add_argument(
         "--parquet",
         "-p",
-        default=f"/data/plant-rl/offline/{VERSION}/mixed-{VERSION}.parquet",
+        default=default_parquet(),
         help="Path to parquet file",
     )
     parser.add_argument(
@@ -127,12 +126,12 @@ def main():
 
     data_to_plot = initial_areas.to_pandas()
 
-    sns.histplot(data=data_to_plot, x=area_col, kde=True, binwidth=1)
+    sns.histplot(data=data_to_plot, x=area_col, kde=True, binwidth=0.1)
 
     plt.title(
         f"Distribution of Initial Plant Area\nExperiment: {args.experiment}, Zone: {args.zone}"
     )
-    plt.xlabel("Initial Plant Area")
+    plt.xlabel("Initial Plant Area (cm²)")
     plt.ylabel("Count")
 
     # Add summary stats to the plot

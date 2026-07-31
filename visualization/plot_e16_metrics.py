@@ -6,11 +6,8 @@ Brackets: within-agent zone pairs (zone effect) and between-agent pairs (agent e
 Statistical decomposition: nested Welch's ANOVA (agent, zone-within-agent) printed per metric.
 """
 
-import sys
 from itertools import combinations
 from pathlib import Path
-
-sys.path.append(str(Path(__file__).resolve().parent.parent))
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -19,6 +16,7 @@ import polars as pl
 from scipy import stats as sp_stats
 
 from config import VERSION
+from visualization.style import PALETTE_BASE, PALETTE_BG, PALETTE_SHADES
 
 # ── Configurable paths ──────────────────────────────────────────────────────
 PARQUET_PATH = Path(f"/data/plant-rl/offline/{VERSION}/mixed-{VERSION}.parquet")
@@ -34,6 +32,7 @@ def load_episode_metrics(path: Path, exp_id: int, max_steps: int) -> pd.DataFram
             "zone",
             "plant_id",
             "wall_time",
+            "day",
             "clean_area",
             "log_clean_area",
             "reward",
@@ -43,11 +42,13 @@ def load_episode_metrics(path: Path, exp_id: int, max_steps: int) -> pd.DataFram
     df = df.filter(pl.col("experiment") == exp_id)
     df = df.sort("zone", "plant_id", "wall_time")
 
-    # Truncate to max_steps timesteps per episode
-    df = df.with_columns(
-        pl.col("wall_time").rank("ordinal").over("zone", "plant_id").alias("_step"),
-    )
-    df = df.filter(pl.col("_step") <= max_steps)
+    # Truncate by calendar day (day is 0-indexed), NOT by raw timestep count.
+    # `day < max_steps` keeps days 0..max_steps-1 regardless of subsampling
+    # cadence: for daily data (e.g. E16) this is the same first max_steps rows
+    # as before, but for sub-daily data (e.g. E18 at 4-hourly, ~3 steps/day) a
+    # step-count cutoff would cover only a fraction of the intended days. With
+    # max_steps=14 this is day <= 13, matching plot_e18_return_energy.
+    df = df.filter(pl.col("day") < max_steps)
 
     episodes = df.group_by(["zone", "plant_id"]).agg(
         pl.col("reward").sum().alias("return"),
@@ -62,51 +63,16 @@ def load_episode_metrics(path: Path, exp_id: int, max_steps: int) -> pd.DataFram
             / pl.col("initial_area")
             * 100
         ).alias("pct_area_change"),
-        ((pl.col("final_area") - pl.col("initial_area")) / 100).alias(
-            "abs_area_change"
-        ),
+        (pl.col("final_area") - pl.col("initial_area")).alias("abs_area_change"),
     )
 
     # Drop rows with zero initial area (division issues)
-    episodes = episodes.filter(pl.col("initial_area") > 1.0)
+    episodes = episodes.filter(pl.col("initial_area") > 0.01)
 
     return episodes.to_pandas()
 
 
 # ── Layout builder (dynamic from data) ──────────────────────────────────────
-# Preset palette: base colour + 3 shades (light → dark) per agent slot
-_PALETTE_BASE = [
-    "#4e9ac7",
-    "#e85c4a",
-    "#6fbf3e",
-    "#a050b0",
-    "#e89c2a",
-    "#2ab0a0",
-    "#c06030",
-    "#8080c0",
-]
-_PALETTE_SHADES = [
-    ["#a8d4ef", "#4e9ac7", "#1e6a96"],
-    ["#f4a99e", "#e85c4a", "#b52c1e"],
-    ["#b5e089", "#6fbf3e", "#3a8a1a"],
-    ["#d9a8e8", "#a050b0", "#6a2080"],
-    ["#f7d49a", "#e89c2a", "#a06000"],
-    ["#9adfd8", "#2ab0a0", "#0a7a70"],
-    ["#e8b898", "#c06030", "#803010"],
-    ["#c0c0e8", "#8080c0", "#404090"],
-]
-_PALETTE_BG = [
-    "#eaf4fb",
-    "#fdecea",
-    "#eef9e6",
-    "#f5eafb",
-    "#fef6e8",
-    "#e8f9f7",
-    "#faeee8",
-    "#eeeef8",
-]
-
-
 def build_layout(pdf: pd.DataFrame):
     """Derive agent_order, zone_map, and colour dicts from data."""
     # Sort agents: put Constant_White first if present, then alphabetical
@@ -127,10 +93,10 @@ def build_layout(pdf: pd.DataFrame):
     zone_colors: dict[int, str] = {}
     agent_bg = {}
     for ai, ag in enumerate(agent_order):
-        idx = ai % len(_PALETTE_BASE)
-        agent_colors[ag] = _PALETTE_BASE[idx]
-        agent_bg[ag] = _PALETTE_BG[idx]
-        shades = _PALETTE_SHADES[idx]
+        idx = ai % len(PALETTE_BASE)
+        agent_colors[ag] = PALETTE_BASE[idx]
+        agent_bg[ag] = PALETTE_BG[idx]
+        shades = PALETTE_SHADES[idx]
         for zi, z in enumerate(zone_map[ag]):
             zone_colors[z] = shades[min(zi, len(shades) - 1)]
 
@@ -684,13 +650,21 @@ if __name__ == "__main__":
         type=int,
         default=14,
         metavar="S",
-        help="Maximum number of steps to include in the analysis.",
+        help="Maximum number of DAYS to include per episode (ranked by day, so "
+        "robust to sub-daily subsampling; e.g. 14 keeps days 0-13).",
     )
     parser.add_argument(
         "--experiment",
         type=str,
         default="16",
         help="Experiment ID to plot, or 'all' to run all experiments in the dataset.",
+    )
+    parser.add_argument(
+        "--zone",
+        type=int,
+        nargs="+",
+        default=None,
+        help="Optional: include only these zone IDs (space-separated), e.g. --zone 1 2 3",
     )
     parser.add_argument(
         "--drop-iqr-outliers",
@@ -721,6 +695,15 @@ if __name__ == "__main__":
 
         pdf = load_episode_metrics(parquet_path, exp_id, args.max_steps)
         print(f"Loaded {len(pdf)} plant episodes from E{exp_id}")
+
+        # Optional: filter by zone(s)
+        if args.zone is not None:
+            before = len(pdf)
+            selected_zones = args.zone
+            pdf = pdf.loc[pdf["zone"].isin(selected_zones)].reset_index(drop=True)
+            print(
+                f"Filtered to zones {selected_zones}: excluded {before - len(pdf)} plants, {len(pdf)} remain"
+            )
 
         if len(pdf) == 0:
             print(f"  No data for E{exp_id}, skipping.")

@@ -57,11 +57,13 @@ def find_image_path(experiment: int, zone: int, image_name: str) -> Optional[Pat
     Returns:
         Path to the image file, or None if not found
     """
-    # Search for the image in the zone directory
+    # Search for the image in the zone directory. The experiment directory may
+    # be prefixed by any single letter (e.g. "E14", "A0"), and the P<n> level
+    # is optional, so "?" matches the prefix and "**" the variable-depth path.
     zone_glob = (
-        f"{ONLINE_DIR}/E{experiment}/P1/*/alliance-zone{zone:02}/images/{image_name}"
+        f"{ONLINE_DIR}/?{experiment}/**/alliance-zone{zone:02}/images/{image_name}"
     )
-    matches = glob.glob(zone_glob)
+    matches = glob.glob(zone_glob, recursive=True)
 
     if matches:
         return Path(matches[0])
@@ -150,7 +152,30 @@ def process_zone_images(
             timestamp_str = timestamp.strftime("%Y-%m-%dT%H%M%S")
             image_path = img_info["image_path"]
 
-            # Load and encode image
+            # Load and check brightness to skip dark images
+            import numpy as np
+
+            with Image.open(image_path) as img:
+                img_gray = img.convert("L")
+                mean_brightness = np.mean(np.array(img_gray))
+
+            if mean_brightness < 90.0:
+                logger.info(
+                    f"E{experiment}/zone{zone}: Skipping dark image (brightness {mean_brightness:.2f}): {image_path.name}"
+                )
+                if pots_results:
+                    last_time = pots_results[-1]["time"]
+                    last_frame_pots = [
+                        row for row in pots_results if row["time"] == last_time
+                    ]
+                    current_frame_pots = []
+                    for row in last_frame_pots:
+                        new_row = row.copy()
+                        new_row["time"] = timestamp
+                        current_frame_pots.append(new_row)
+                    pots_results.extend(current_frame_pots)
+                continue
+
             with open(image_path, "rb") as f:
                 image_data = base64.b64encode(f.read()).decode("utf-8")
 
@@ -166,7 +191,7 @@ def process_zone_images(
                 }
                 url = f"{PIPELINE_URL}/pipeline/propagate"
 
-            response = get_session().post(url, json=payload, timeout=120)
+            response = get_session().post(url, json=payload, timeout=300)
             response.raise_for_status()
             result = response.json()
 

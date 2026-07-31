@@ -7,20 +7,18 @@ import matplotlib.pyplot as plt
 import polars as pl
 import seaborn as sns
 
-
-logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
-
-VERSION = "v17"
+from visualization.common import default_parquet, setup_logging
 
 
 def main():
+    setup_logging()
     parser = argparse.ArgumentParser(
         description="Plot distribution of plant growth ratio (final area / initial area)."
     )
     parser.add_argument(
         "--parquet",
         "-p",
-        default=f"/data/plant-rl/offline/{VERSION}/mixed-{VERSION}.parquet",
+        default=default_parquet(),
         help="Path to parquet file",
     )
     parser.add_argument(
@@ -146,7 +144,7 @@ def main():
     logging.info(f"Found {growth_df.shape[0]} plants with both initial and final area")
 
     # Filter out plants with zero or very small initial area to avoid division issues
-    min_initial_area = 1.0  # Minimum initial area to consider
+    min_initial_area = 0.01  # cm²; skip near-zero initial areas
     growth_df = growth_df.filter(pl.col("initial_area") > min_initial_area)
     logging.info(f"After filtering small initial areas: {growth_df.shape[0]} plants")
 

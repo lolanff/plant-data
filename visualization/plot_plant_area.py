@@ -4,24 +4,23 @@ import sys
 from pathlib import Path
 
 import matplotlib.pyplot as plt
+import numpy as np
 import pandas as pd
 import polars as pl
 import seaborn as sns
-import numpy as np
 
-logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
-
-VERSION = "v21"
+from visualization.common import default_parquet, setup_logging
 
 
 def main():
+    setup_logging()
     parser = argparse.ArgumentParser(
         description="Plot plant area vs time for each experiment and zone."
     )
     parser.add_argument(
         "--parquet",
         "-p",
-        default=f"/data/plant-rl/offline/{VERSION}/mixed-{VERSION}.parquet",
+        default=default_parquet(),
         help="Path to parquet file",
     )
     parser.add_argument(
@@ -216,7 +215,9 @@ def main():
 
         legend_title = "Agent" if args.group_by_agent else "Experiment-Zone"
         plot_title = f"IQM Plant Area vs Wall Time by {legend_title} (95% CI)"
-        ylabel = "IQM Normalized Plant Area" if args.normalize else "IQM Plant Area"
+        ylabel = (
+            "IQM Normalized Plant Area" if args.normalize else "IQM Plant Area (cm²)"
+        )
 
         plt.legend(title=legend_title, bbox_to_anchor=(1.05, 1), loc="upper left")
         plt.tight_layout()
@@ -295,7 +296,9 @@ def main():
 
             plt.title(f"Plant Area vs Wall Time for Experiment {exp}")
             plt.xlabel("Wall Time (days)")
-            plt.ylabel("Plant Area")
+            plt.ylabel(
+                "Plant Area (cm²)" if not args.normalize else "Normalized Plant Area"
+            )
             plt.xticks(rotation=45)
             plt.tight_layout()
 
