@@ -6,17 +6,18 @@ experiments, not just E18.
 
 ## 1. Sync raw data from the lab computer
 
+Example:
 ```bash
-rsync -azP archcraft:/data/plant-rl/online/<EXP>/P1 /data/plant-rl/online/<EXP>/
+rsync -azP plant@142.244.192.193:/data/plant-rl/online/A1/ /data/plant-rl/online/A1
 ```
 
-(`archcraft` = lab computer, set up via `~/.ssh/config`. See `rsync.sh` for the
-per-experiment examples already run.)
+(set up via `~/.ssh/config`.)
 
-## 2. Process each zone
+## 2. Process each zone (after docker compose up -d in plant-cv)
 
+Example:
 ```bash
-uv run python process_zone.py --data-path /data/plant-rl/online/<EXP>/<Condition>/alliance-zone<NN>
+uv run python process_zone.py --data-path /data/plant-rl/online/A1/SequenceEIG9_z6/alliance-zone06 --subsampling daily
 ```
 
 Run once per zone (see `generate.sh` for the full historical list of zone paths per
@@ -59,7 +60,7 @@ uv run python join_zones.py \
     --output-name mixed-a0-daily-v27
 ```
 
-## 4. Build the Minari dataset
+## 4. Build the Minari dataset (Optional)
 
 ```bash
 uv run python create_minari_dataset.py \
