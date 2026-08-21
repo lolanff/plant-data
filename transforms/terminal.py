@@ -47,16 +47,19 @@ def transform_bolted(df: pl.DataFrame) -> pl.DataFrame:
 
     cls_tokens = df["cls_token"].to_list()
 
-    predictions = []
-    with ThreadPoolExecutor(max_workers=32) as executor:
-        predictions = list(
-            tqdm(
-                executor.map(predict_bolted, cls_tokens),
-                total=len(cls_tokens),
-                desc="Predicting Bolted",
-                leave=False,
-            )
-        )
+    # Bolting detector service (localhost:8804) is currently unavailable and
+    # was causing long stalls from per-row request timeouts. Skip calling it
+    # and fall back to no bolted predictions until the service is back up.
+    predictions = [None] * len(cls_tokens)
+    # with ThreadPoolExecutor(max_workers=32) as executor:
+    #     predictions = list(
+    #         tqdm(
+    #             executor.map(predict_bolted, cls_tokens),
+    #             total=len(cls_tokens),
+    #             desc="Predicting Bolted",
+    #             leave=False,
+    #         )
+    #     )
 
     df = df.with_columns(pl.Series("bolted_prob", predictions, dtype=pl.Float32))
     df = df.with_columns(
